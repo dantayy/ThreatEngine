@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Threading.Tasks;
 using TMPro;
 using UnityEngine;
@@ -72,8 +73,9 @@ public class ManagerScript : MonoBehaviour
     List<GameStateScript> gameStateHistory;
 
     // events
+    public static event Func<Task> OnRevealBribes;
     public static event Func<Task> OnRevealChoices;
-    public static event Func<Task> OnActionResolutionCompleted;
+    public static event Func<Task> OnAllResolved;
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -401,13 +403,21 @@ public class ManagerScript : MonoBehaviour
     // work to take players choices and resolve them here, updating threat status/health and point totals and bringing the game to its end state if necesary
     async void ResolveTurn()
     {
+        // reveal spirit bribes made to all delvers
+        await OnRevealBribes?.Invoke();
+        Debug.Log("Resolving spirit calls");
+        await currentScenario.SpiritBribingResolutions(delvers);
+
+        // reset pucks before action selection revealed
+        await OnAllResolved?.Invoke();
+
         // reveal the choices made to all players
         await OnRevealChoices?.Invoke();
 
         // resolve the scenario
         await currentScenario.ScenarioResolution(delvers, firstDelver, gameStateHistory);
         List<PlayerScript> delversSortedByTreasures = delvers.OrderByDescending(obj => obj.treasures).ToList();
-        await OnActionResolutionCompleted?.Invoke();
+        await OnAllResolved?.Invoke();
 
 
         // set up game state record

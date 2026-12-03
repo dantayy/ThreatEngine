@@ -32,8 +32,8 @@ public abstract class ScenarioScript : ScriptableObject
     public static event Func<PlayerScript, int, Task> OnTreasuresAdded;
     public static event Func<PlayerScript, int, Task> OnTreasuresRemoved;
     public static event Func<PlayerScript, List<PlayerScript>, int, Task> OnTreasuresStolen;
-    public static event Func<Task> OnResetDelvers;
-    public static event Func<Task> OnSpiritBribingBegan;
+    public static event Func<PlayerScript, Task> OnDelverFavored;
+    public static event Func<Task> OnActionResolved;
     public static event Func<PlayerScript, Task> OnActionResolutionBegan;
     public static event Func<List<PlayerScript>, bool, Task> OnChangePlayerInvolvement;
     public static event Func<List<PlayerScript>, bool, Task> OnChangeIconInvolvement;
@@ -65,10 +65,6 @@ public abstract class ScenarioScript : ScriptableObject
     // resolve scenario
     public async Task ScenarioResolution(List<PlayerScript> delvers, PlayerScript currentFirstDelver, List<GameStateScript> currentHistory)
     {
-        await ResetDelvers();
-        Debug.Log("Resolving spirit calls");
-        await SpiritBribing();
-        await SpiritBribingResolutions(delvers);
         Debug.Log("Resolving actions for " + name);
         // reset the main tracker vars
         currentDelver = currentFirstDelver;
@@ -113,14 +109,14 @@ public abstract class ScenarioScript : ScriptableObject
             List<PlayerScript> delversSortedScores = delvers.OrderByDescending(obj => obj.treasures).ToList();
             await ActionResolutionBegan(currentDelver);
             await ActionResolutions(delversSortedScores);
-
             // move to next delver in turn order
             currentDelver = currentDelver.rightDelver;
+            await ActionResolutionComplete();
         } while(currentDelver != delverGoingFirst);
     }
 
     // resolve delvers' spirit calling choices
-    async Task SpiritBribingResolutions(List<PlayerScript> delvers)
+    public async Task SpiritBribingResolutions(List<PlayerScript> delvers)
     {
         // handle edge case of empty list of delvers being passed
         if(delvers.Count == 0)
@@ -198,6 +194,7 @@ public abstract class ScenarioScript : ScriptableObject
                 if(uniqueHighest)
                 {
                     highestBriber.favored = true;
+                    await DelverFavored(highestBriber);
                     await TreasureAdjustmentSingle(highestBriber, -(highestBriber.spiritBribe - 1));
                 }
             }
@@ -207,6 +204,7 @@ public abstract class ScenarioScript : ScriptableObject
                 // deduct anything else they offered to keep favor
                 if(currentlyFavored.spiritBribe > 0)
                 {
+                    await DelverFavored(currentlyFavored);
                     await TreasureAdjustmentSingle(currentlyFavored, -(currentlyFavored.spiritBribe - 1));
                 }
                 // nobody bid anything, no score change occurs
@@ -222,6 +220,7 @@ public abstract class ScenarioScript : ScriptableObject
             // set the flag
             highestBriber.favored = true;
             // remove the rest of their bribe on top of the one already paid in the main loop
+            await DelverFavored(highestBriber);
             await TreasureAdjustmentSingle(highestBriber, -(highestBriber.spiritBribe - 1));
         }
         // no one offered anything, no score changes occur
@@ -250,16 +249,15 @@ public abstract class ScenarioScript : ScriptableObject
         actionEffects = new string[actionCount];
     }
 
-    // Trigger the event for resetting delver symbology
-    protected async Task ResetDelvers()
+    protected async Task DelverFavored(PlayerScript favoredDelver)
     {
-        await OnResetDelvers?.Invoke();
+        await OnDelverFavored?.Invoke(favoredDelver);
     }
 
-    // Trigger the event for highlighting delvers that are bribing the spirit
-    protected async Task SpiritBribing()
+    // Trigger the event for resetting delver symbology between action resolutions
+    protected async Task ActionResolutionComplete()
     {
-        await OnSpiritBribingBegan?.Invoke();
+        await OnActionResolved?.Invoke();
     }
 
     // Version of treasureAdjustments that takes in a single delver for convenience.

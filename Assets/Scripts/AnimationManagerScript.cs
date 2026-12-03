@@ -10,8 +10,6 @@ public class AnimationManagerScript : MonoBehaviour
 {
     // game manager to reference delver assets with
     [SerializeField]ManagerScript manager;
-    // Visual depiction of the spirit
-    [SerializeField] GameObject spiritPrefab;
     // Visual depiction of treasures for each delver
     [SerializeField] List<GameObject> treasures0;
     [SerializeField] List<GameObject> treasures1;
@@ -21,6 +19,7 @@ public class AnimationManagerScript : MonoBehaviour
     // action options for scenarios
     [SerializeField] List<OptionScript> options;
     // image assets
+    [SerializeField] Image spirit;
     [SerializeField] Image check;
     [SerializeField] Image cross;
     [SerializeField] Image randomSelectionArrow;
@@ -39,8 +38,6 @@ public class AnimationManagerScript : MonoBehaviour
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
     {
-        // create spirit prefab
-        Instantiate(spiritPrefab);
         // add delver assets from the manager
         delvers = manager.delvers;
         delverIcons = manager.delverIcons;
@@ -57,11 +54,12 @@ public class AnimationManagerScript : MonoBehaviour
 
     private void OnEnable()
     {
+        ManagerScript.OnRevealBribes += RevealSpiritBribes;
         ManagerScript.OnRevealChoices += RevealPlayerChoices;
-        ManagerScript.OnActionResolutionCompleted += CleanUpActionResolution;
+        ManagerScript.OnAllResolved += AllReset;
         
-        ScenarioScript.OnResetDelvers += ResetPlayerAndChoice;
-        ScenarioScript.OnSpiritBribingBegan += RevealSpiritBribes;
+        ScenarioScript.OnDelverFavored += SpiritBribed;
+        ScenarioScript.OnActionResolved += ActionReset;
         ScenarioScript.OnActionResolutionBegan += HighlightPlayerAndChoice;
         ScenarioScript.OnTreasuresAdded += AddTreasures;
         ScenarioScript.OnTreasuresRemoved += RemoveTreasures;
@@ -77,11 +75,12 @@ public class AnimationManagerScript : MonoBehaviour
 
     private void OnDisable()
     {
+        ManagerScript.OnRevealBribes -= RevealSpiritBribes;
         ManagerScript.OnRevealChoices -= RevealPlayerChoices;
-        ManagerScript.OnActionResolutionCompleted -= CleanUpActionResolution;
+        ManagerScript.OnAllResolved -= AllReset;
 
-        ScenarioScript.OnResetDelvers -= ResetPlayerAndChoice;
-        ScenarioScript.OnSpiritBribingBegan -= RevealSpiritBribes;
+        ScenarioScript.OnDelverFavored -= SpiritBribed;
+        ScenarioScript.OnActionResolved -= ActionReset;
         ScenarioScript.OnActionResolutionBegan -= HighlightPlayerAndChoice;
         ScenarioScript.OnTreasuresAdded -= AddTreasures;
         ScenarioScript.OnTreasuresRemoved -= RemoveTreasures;
@@ -95,12 +94,22 @@ public class AnimationManagerScript : MonoBehaviour
         ScenarioScript.OnCoinFlip -= FlipCoin;
     }
 
-    // Center players who are interacting with the spirit
+    // Reveal delvers who are interacting with the spirit
     private async Task RevealSpiritBribes()
     {
-        // animation task list for spirit calling
-        List<Task> callingTasks = new List<Task>();
-        // temps for looping through icons
+        // animation task list for spirit bribing
+        List<Task> bribingTasks = new List<Task>();
+
+        // fade out action cards
+        foreach(OptionScript option in options)
+        {
+            bribingTasks.Add(option.gameObject.GetComponent<CanvasGroup>().DOFade(0.0f, 0.5f * animSpeedMultiplier).AsyncWaitForCompletion());
+        }
+        
+        // fade in the spirit
+        bribingTasks.Add(spirit.gameObject.GetComponent<CanvasGroup>().DOFade(1.0f, 0.5f * animSpeedMultiplier).AsyncWaitForCompletion());
+
+        // temp for looping through icons
         GameObject currentPlayerIcon;
         // loop through delvers
         foreach(PlayerScript delver in delvers)
@@ -109,14 +118,32 @@ public class AnimationManagerScript : MonoBehaviour
             // if bribed anything
             if(delver.spiritBribe > 0)
             {
+                // Move the invisible icon to a location near the delver.
+                currentPlayerIcon.GetComponent<CanvasGroup>().alpha = 0;
+                currentPlayerIcon.transform.position = new Vector2(delver.transform.position.x, delver.transform.position.y);
+
                 // Animate the icons moving upward and becoming visible.
-                callingTasks.Add(currentPlayerIcon.GetComponent<CanvasGroup>().DOFade(1, 0.3f * animSpeedMultiplier).AsyncWaitForCompletion());
-                callingTasks.Add(currentPlayerIcon.transform.DOMoveY(currentPlayerIcon.transform.position.y + 100f, Random.Range(0.5f, 1f) * animSpeedMultiplier).AsyncWaitForCompletion());
-                // TODO: animate a spirit icon
+                bribingTasks.Add(currentPlayerIcon.GetComponent<CanvasGroup>().DOFade(1, 0.3f * animSpeedMultiplier).AsyncWaitForCompletion());
+                bribingTasks.Add(currentPlayerIcon.transform.DOMoveY(delver.transform.position.y + 300f, Random.Range(0.5f, 1f) * animSpeedMultiplier).AsyncWaitForCompletion());
             }
         }
 
-        await Task.WhenAll(callingTasks);
+        await Task.WhenAll(bribingTasks);
+    }
+
+    // move spirit to a successful briber
+    private async Task SpiritBribed(PlayerScript bribingDelver)
+    {
+        GameObject bribingDelverIcon = delverIcons[bribingDelver.delverID - 1];
+
+        // animation task list for spirit calling
+        List<Task> bribedTasks = new List<Task>();
+
+        // scale and move spirit onto successful briber's icon
+        bribedTasks.Add(spirit.gameObject.GetComponent<RectTransform>().DOScale(0.3f, 0.5f * animSpeedMultiplier).AsyncWaitForCompletion());
+        bribedTasks.Add(spirit.transform.DOMove(bribingDelver.transform.position, 0.5f * animSpeedMultiplier).AsyncWaitForCompletion());
+
+        await Task.WhenAll(bribedTasks);
     }
 
     // Place player icons next to the choices they made.
@@ -180,8 +207,8 @@ public class AnimationManagerScript : MonoBehaviour
         await Task.WhenAll(highlightTasks);
     }
 
-    // Return all player plaques, player choice icons, and option cards to normal.
-    private async Task ResetPlayerAndChoice()
+    // UI reset when a single delver's actions have resolved
+    private async Task ActionReset()
     {
         List<Task> resetTasks = new List<Task>();
         Sequence resetSequence = DOTween.Sequence();
@@ -243,19 +270,22 @@ public class AnimationManagerScript : MonoBehaviour
         await Task.WhenAll(involveTasks);
     }
 
-    // Revert UI to normal when action resolution is completed.
-    private async Task CleanUpActionResolution()
+    // UI reset when ending sequences involving all delvers (bribes or actions)
+    private async Task AllReset()
     {
-        await ResetPlayerAndChoice();
+        // do everything that would be done between delver choice reveals first
+        await ActionReset();
 
+        // do additional work to put away the delver pucks
         List<Task> hideIconsTasks = new List<Task>();
         Sequence hideIconsSequence = DOTween.Sequence();
-
         foreach(GameObject delverIcon in delverIcons)
         {
             hideIconsSequence.Join(delverIcon.GetComponent<CanvasGroup>().DOFade(0, 0.3f * animSpeedMultiplier));
         }
         hideIconsTasks.Add(hideIconsSequence.AsyncWaitForCompletion());
+        // put away the spirit
+        hideIconsTasks.Add(spirit.gameObject.GetComponent<CanvasGroup>().DOFade(0, 0.5f * animSpeedMultiplier).AsyncWaitForCompletion());
         await Task.WhenAll(hideIconsTasks);
     }
 
